@@ -1,0 +1,7 @@
+{
+  "name": "Kid's AI Pal",
+  "description": "A friendly and fun conversational AI companion for kids to talk to, ask questions, and hear stories. Uses voice for a natural and easy interaction.",
+  "requestFramePermissions": [
+    "microphone"
+  ]
+}
