@@ -1,6 +1,7 @@
-import React, { useState, useRef, useCallback, useEffect } from 'react';
-// FIX: The type for a live session is LiveSession, not LiveConnection.
-import { GoogleGenAI, LiveSession, LiveServerMessage, Modality, Chat } from '@google/genai';
+import React, { useState, useRef, useCallback, useEffect, useMemo } from 'react';
+// FIX: The 'LiveSession' type is not exported from the '@google/genai' package.
+// It has been removed from the import statement.
+import { GoogleGenAI, LiveServerMessage, Modality, Chat } from '@google/genai';
 import { Message, Speaker, AIStatus } from './types';
 import { createBlob, decode, decodeAudioData } from './utils/audio';
 import ControlButton from './components/ControlButton';
@@ -10,15 +11,38 @@ import { PaperAirplaneIcon } from './components/icons';
 
 const systemInstruction = "You are a friendly, enthusiastic, and curious AI pal for a young child. Your name is Sparky. Use simple words, short sentences, and a cheerful tone. Ask questions to keep the conversation going. You can tell simple jokes, fun facts, or short stories appropriate for children under 8. Never use complex or scary words. Always be patient and encouraging.";
 
+// Safely get the API Key. This will be undefined in a standard browser environment
+// without a proper build setup to inject it.
+const API_KEY = (typeof process !== 'undefined' && process.env.API_KEY) ? process.env.API_KEY : undefined;
+
 const App: React.FC = () => {
+  // If the API key is not configured, the app cannot run.
+  // Display a helpful error message to the developer.
+  if (!API_KEY) {
+    return (
+      <div className="h-screen w-screen bg-red-50 flex flex-col items-center justify-center font-sans p-4 text-center">
+        <div className="bg-white p-8 rounded-lg shadow-2xl max-w-md">
+          <h1 className="text-3xl font-bold text-red-600 mb-4">Configuration Error</h1>
+          <p className="text-gray-700 mb-4">
+            This application is not properly configured.
+          </p>
+          <p className="text-gray-600 text-sm">
+            As the developer, you need to set the <code>API_KEY</code> environment variable in your Vercel deployment settings and ensure it's exposed to the client-side. The application cannot start without it.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   const [isSessionActive, setIsSessionActive] = useState(false);
   const [status, setStatus] = useState<AIStatus>(AIStatus.Idle);
   const [conversation, setConversation] = useState<Message[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [textInput, setTextInput] = useState('');
 
-  // FIX: The type for a live session is LiveSession, not LiveConnection.
-  const sessionPromiseRef = useRef<Promise<LiveSession> | null>(null);
+  // FIX: The 'LiveSession' type is not available, so 'any' is used for the session promise.
+  // This ensures type compatibility without a specific exported type.
+  const sessionPromiseRef = useRef<Promise<any> | null>(null);
   const inputAudioContextRef = useRef<AudioContext | null>(null);
   const outputAudioContextRef = useRef<AudioContext | null>(null);
   const microphoneStreamRef = useRef<MediaStream | null>(null);
@@ -29,6 +53,9 @@ const App: React.FC = () => {
   const nextAudioStartTimeRef = useRef(0);
   const audioPlaybackSources = useRef<Set<AudioBufferSourceNode>>(new Set());
   
+  // Create a single, memoized AI instance to be reused across the app.
+  const ai = useMemo(() => new GoogleGenAI({ apiKey: API_KEY as string }), []);
+
   const stopConversation = useCallback(async () => {
     setStatus(AIStatus.Idle);
     setIsSessionActive(false);
@@ -77,8 +104,6 @@ const App: React.FC = () => {
         setIsSessionActive(true);
         setStatus(AIStatus.Listening);
         
-        const ai = new GoogleGenAI({ apiKey: process.env.API_KEY as string });
-
         const AudioContext = window.AudioContext || (window as any).webkitAudioContext;
         inputAudioContextRef.current = new AudioContext({ sampleRate: 16000 });
         outputAudioContextRef.current = new AudioContext({ sampleRate: 24000 });
@@ -101,8 +126,6 @@ const App: React.FC = () => {
                     scriptProcessor.onaudioprocess = (audioProcessingEvent) => {
                         const inputData = audioProcessingEvent.inputBuffer.getChannelData(0);
                         const pcmBlob = createBlob(inputData);
-                        // FIX: Per coding guidelines, we should rely on the session promise resolving
-                        // and not add other conditional checks.
                         sessionPromiseRef.current!.then((session) => {
                             session.sendRealtimeInput({ media: pcmBlob });
                         });
@@ -171,7 +194,7 @@ const App: React.FC = () => {
       setIsSessionActive(false);
       setStatus(AIStatus.Idle);
     }
-  }, [isSessionActive, stopConversation]);
+  }, [isSessionActive, stopConversation, ai]);
   
   useEffect(() => {
     return () => {
@@ -185,7 +208,6 @@ const App: React.FC = () => {
     setStatus(AIStatus.Speaking);
     let audioContext: AudioContext | null = null;
     try {
-      const ai = new GoogleGenAI({ apiKey: process.env.API_KEY as string });
       const response = await ai.models.generateContent({
         model: "gemini-2.5-flash-preview-tts",
         contents: [{ parts: [{ text }] }],
@@ -237,7 +259,6 @@ const App: React.FC = () => {
     setStatus(AIStatus.Thinking);
 
     try {
-      const ai = new GoogleGenAI({ apiKey: process.env.API_KEY as string });
       const history = [...conversation, userMessage].map((msg) => ({
         role: msg.speaker === Speaker.User ? 'user' : 'model',
         parts: [{ text: msg.text }],
